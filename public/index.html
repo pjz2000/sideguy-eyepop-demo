@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>EyePop Instant Vision — live detection demo</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+       background:linear-gradient(160deg,#f0f9ff,#e0f2fe 45%,#f0fdf4);color:#0f172a;min-height:100vh;line-height:1.6}
+  .wrap{max-width:980px;margin:0 auto;padding:36px 20px 80px}
+  header{margin-bottom:24px}
+  .eyebrow{font-size:.72rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#0284c7}
+  h1{font-size:2rem;line-height:1.15;color:#0c4a6e;letter-spacing:-.5px;margin:6px 0 8px}
+  .sub{color:#475569;font-size:1.02rem}
+  .drop{margin:26px 0;border:2px dashed #7dd3fc;border-radius:20px;background:rgba(255,255,255,.7);
+        padding:46px 24px;text-align:center;cursor:pointer;transition:.18s}
+  .drop:hover,.drop.over{border-color:#0ea5e9;background:#fff;box-shadow:0 8px 28px rgba(14,165,233,.14)}
+  .drop strong{color:#0c4a6e;font-size:1.1rem;display:block;margin-bottom:4px}
+  .drop span{color:#64748b;font-size:.9rem}
+  .stage{position:relative;display:inline-block;max-width:100%;border-radius:16px;overflow:hidden;
+         box-shadow:0 10px 36px rgba(12,74,110,.18);margin-top:10px;line-height:0}
+  .stage img{max-width:100%;display:block}
+  .stage canvas{position:absolute;inset:0;width:100%;height:100%}
+  .bar{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:22px 0 8px}
+  .chip{background:linear-gradient(135deg,#0c4a6e,#075985);color:#fff;border-radius:14px;padding:14px 20px;min-width:120px}
+  .chip .n{font-size:1.7rem;font-weight:800;color:#38bdf8;display:block;line-height:1}
+  .chip .l{font-size:.74rem;opacity:.9;letter-spacing:.04em;text-transform:uppercase;margin-top:5px;display:block}
+  .status{color:#0369a1;font-weight:600;font-size:.92rem;min-height:22px;margin-top:6px}
+  .status.err{color:#b91c1c}
+  .legend{margin-top:14px;font-size:.86rem;color:#475569}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:.9rem;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(12,74,110,.08)}
+  th,td{text-align:left;padding:9px 14px;border-bottom:1px solid #e0f2fe}
+  th{background:#f0f9ff;color:#0c4a6e;font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}
+  td:last-child,th:last-child{text-align:right}
+  footer{margin-top:40px;padding-top:22px;border-top:1px solid #bae6fd;color:#64748b;font-size:.86rem}
+  footer b{color:#0c4a6e}
+  .pill{display:inline-block;background:#dcfce7;color:#166534;border-radius:999px;padding:3px 11px;font-size:.72rem;font-weight:700}
+  a{color:#0284c7}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">EyePop · Instant Vision</div>
+    <h1>Drop an image — see it detected, live.</h1>
+    <p class="sub">A sales-ready browser demo on top of the EyePop API. Person detection out of the box (no custom training) — the kind of thing your team can pull up on a call. <span class="pill">key stays server-side</span></p>
+  </header>
+
+  <div class="drop" id="drop" tabindex="0">
+    <strong>Drag a photo here, or click to choose</strong>
+    <span>JPG / PNG · a street scene, a crowd, a storefront, a venue</span>
+    <input type="file" id="file" accept="image/*" hidden/>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <div class="bar" id="bar" hidden>
+    <div class="chip"><span class="n" id="count">0</span><span class="l">people detected</span></div>
+    <div class="chip"><span class="n" id="conf">—</span><span class="l">avg confidence</span></div>
+    <div class="chip"><span class="n" id="ms">—</span><span class="l">round-trip</span></div>
+  </div>
+
+  <div id="result"></div>
+
+  <footer>
+    Built by <b>SideGuy Solutions</b> · Encinitas, CA — operator-honest AI builds, no retainer.<br/>
+    This is a working artifact, not a slide. Swap <code>eyepop.person:latest</code> in <code>server.mjs</code> for any Pop you've trained and the same UI renders it. — PJ · 858-461-8054
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const drop = $('drop'), fileInput = $('file'), statusEl = $('status')
+
+drop.addEventListener('click', () => fileInput.click())
+drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileInput.click() })
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) run(fileInput.files[0]) })
+;['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over') }))
+;['dragleave','drop'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over') }))
+drop.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) run(f) })
+
+function setStatus(msg, isErr) { statusEl.textContent = msg; statusEl.classList.toggle('err', !!isErr) }
+
+// EyePop result objects vary slightly by Pop/model — read defensively.
+function boxOf(o) {
+  if (o.x != null && o.width != null) return { x: o.x, y: o.y, w: o.width, h: o.height }
+  const b = o.bounds || o.boundingBox || o.bbox
+  if (b) return { x: b.x ?? b.left, y: b.y ?? b.top, w: b.width ?? b.w, h: b.height ?? b.h }
+  return null
+}
+const labelOf = (o) => o.classLabel || o.category || o.label || o.className || 'object'
+const confOf = (o) => o.confidence ?? o.score ?? null
+
+async function run(file) {
+  $('bar').hidden = true
+  $('result').innerHTML = ''
+  setStatus('Sending to EyePop…')
+  const t0 = performance.now()
+  let res
+  try {
+    res = await fetch('/detect', { method: 'POST', headers: { 'Content-Type': file.type || 'image/jpeg' }, body: file })
+  } catch (e) { return setStatus('Network error reaching the demo server: ' + e.message, true) }
+  const ms = Math.round(performance.now() - t0)
+
+  let data
+  try { data = await res.json() } catch { return setStatus('Bad response from server.', true) }
+  if (!res.ok) return setStatus('EyePop error: ' + (data.error || res.status), true)
+
+  // Flatten objects across all returned predictions (1 for an image).
+  const preds = data.predictions || []
+  const src = preds[0] || {}
+  const objs = preds.flatMap(p => p.objects || [])
+  render(file, src, objs, ms)
+}
+
+function render(file, src, objs, ms) {
+  const people = objs.filter(o => labelOf(o).toLowerCase() === 'person')
+  const shown = people.length ? people : objs
+  $('count').textContent = people.length || objs.length
+  const confs = shown.map(confOf).filter(c => c != null)
+  $('conf').textContent = confs.length ? Math.round(100 * confs.reduce((a,b)=>a+b,0)/confs.length) + '%' : '—'
+  $('ms').textContent = ms + ' ms'
+  $('bar').hidden = false
+  setStatus(`Detected ${shown.length} object${shown.length===1?'':'s'} — EyePop returned them in ${ms} ms.`)
+
+  const stage = document.createElement('div'); stage.className = 'stage'
+  const img = document.createElement('img')
+  const canvas = document.createElement('canvas')
+  stage.appendChild(img); stage.appendChild(canvas)
+  $('result').appendChild(stage)
+
+  img.onload = () => {
+    const sw = src.source_width || img.naturalWidth, sh = src.source_height || img.naturalHeight
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight
+    const ctx = canvas.getContext('2d')
+    const sx = img.naturalWidth / sw, sy = img.naturalHeight / sh
+    shown.forEach((o, i) => {
+      const b = boxOf(o); if (!b) return
+      const x = b.x * sx, y = b.y * sy, w = b.w * sx, h = b.h * sy
+      ctx.lineWidth = Math.max(2, img.naturalWidth / 320)
+      ctx.strokeStyle = '#38bdf8'; ctx.strokeRect(x, y, w, h)
+      const tag = labelOf(o) + (confOf(o) != null ? ' ' + Math.round(confOf(o)*100) + '%' : '')
+      ctx.font = `${Math.max(13, img.naturalWidth/60)}px -apple-system,sans-serif`
+      const tw = ctx.measureText(tag).width + 12
+      ctx.fillStyle = '#0ea5e9'; ctx.fillRect(x, Math.max(0, y - 24), tw, 22)
+      ctx.fillStyle = '#fff'; ctx.fillText(tag, x + 6, Math.max(15, y - 8))
+    })
+    URL.revokeObjectURL(img.src)
+  }
+  img.src = URL.createObjectURL(file)
+
+  if (shown.length) {
+    const rows = shown.slice(0, 25).map((o,i) =>
+      `<tr><td>${i+1}</td><td>${labelOf(o)}</td><td>${confOf(o)!=null?Math.round(confOf(o)*100)+'%':'—'}</td></tr>`).join('')
+    $('result').insertAdjacentHTML('beforeend',
+      `<table><thead><tr><th>#</th><th>Class</th><th>Confidence</th></tr></thead><tbody>${rows}</tbody></table>`)
+  }
+}
+</script>
+</body>
+</html>

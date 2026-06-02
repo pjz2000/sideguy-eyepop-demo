@@ -1,0 +1,16 @@
+{
+  "name": "eyepop-instant-vision-demo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sales-ready browser demo on top of the EyePop API — drop an image, get live person/object detection with bounding-box overlay. Built by SideGuy (Encinitas) for Andy @ EyePop.ai.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@eyepop.ai/eyepop": "^3.15.0"
+  }
+}
